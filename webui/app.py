@@ -303,6 +303,10 @@ class SaveMailConfigReq(BaseModel):
     cf_api_url: Optional[str] = None
     cf_admin_token: Optional[str] = None
     cf_domain: Optional[str] = None
+    cf_custom_auth: Optional[str] = None
+    cf_accounts_path: Optional[str] = None
+    cf_messages_path: Optional[str] = None
+    cf_random_subdomain: Optional[str] = None
 
 
 @app.post("/api/settings/mail")
@@ -334,7 +338,15 @@ def api_test_mail():
         _sys.path.insert(0, str(ROOT_DIR))
     from mail_cf import CFTempEmailProvider
     try:
-        provider = CFTempEmailProvider(api_url=api_url, admin_token=token, domain=domain)
+        provider = CFTempEmailProvider(
+            api_url=api_url,
+            admin_token=token,
+            domain=domain,
+            custom_auth=db.get_cf_custom_auth(),
+            accounts_path=db.get_setting("cf_accounts_path", "/admin/new_address"),
+            messages_path=db.get_setting("cf_messages_path", "/admin/mails"),
+            random_subdomain=db.get_setting("cf_random_subdomain", "0") == "1",
+        )
         test_email = provider.create_mailbox()
         return {"ok": True, "message": f"连接成功，测试邮箱: {test_email}"}
     except Exception as e:

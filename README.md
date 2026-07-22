@@ -5,6 +5,7 @@
 ## 项目功能
 
 - 支持 Outlook 账号批量导入与自动注册流程。
+- 支持对接 `cloudflare_temp_email` 自建临时邮箱 Worker。
 - 支持 WebUI 可视化操作，包含账号池、注册任务、运行日志和导出配置。
 - 支持注册成功后生成 Agent Identity，并留存 Codex CLI 可用的 `auth.json` 信息。
 - 支持将注册成功的账号信息自动推送到 SUB2API。
@@ -22,6 +23,9 @@ python start_webui.py
 ```text
 http://127.0.0.1:8765/
 ```
+
+Cloudflare 临时邮箱的 Worker、随机二级域名与通配 MX 配置见
+[docs/cloudflare-temp-email.md](docs/cloudflare-temp-email.md)。
 
 ## SUB2API 导出
 

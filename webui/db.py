@@ -571,6 +571,10 @@ def get_mail_config() -> dict:
         "cf_api_url":    get_setting("cf_api_url", ""),
         "cf_admin_token": "***" if get_setting("cf_admin_token") else "",
         "cf_domain":     get_setting("cf_domain", ""),
+        "cf_custom_auth": "***" if get_setting("cf_custom_auth") else "",
+        "cf_accounts_path": get_setting("cf_accounts_path", "/admin/new_address"),
+        "cf_messages_path": get_setting("cf_messages_path", "/admin/mails"),
+        "cf_random_subdomain": get_setting("cf_random_subdomain", "0"),
     }
 
 
@@ -585,13 +589,26 @@ def save_mail_config(data: dict) -> None:
         set_setting("cf_api_url", str(data["cf_api_url"]).strip())
     if "cf_domain" in data:
         set_setting("cf_domain", str(data["cf_domain"]).strip())
+    if "cf_accounts_path" in data:
+        set_setting("cf_accounts_path", str(data["cf_accounts_path"]).strip() or "/admin/new_address")
+    if "cf_messages_path" in data:
+        set_setting("cf_messages_path", str(data["cf_messages_path"]).strip() or "/admin/mails")
+    if "cf_random_subdomain" in data:
+        value = str(data["cf_random_subdomain"]).strip().lower()
+        set_setting("cf_random_subdomain", "1" if value in ("1", "true", "yes", "on") else "0")
     if data.get("cf_admin_token") and data["cf_admin_token"] != "***":
         set_setting("cf_admin_token", str(data["cf_admin_token"]).strip())
+    if data.get("cf_custom_auth") and data["cf_custom_auth"] != "***":
+        set_setting("cf_custom_auth", str(data["cf_custom_auth"]).strip())
 
 
 def get_cf_admin_token() -> str:
     """内部用：拿明文 admin_token。"""
     return get_setting("cf_admin_token", "")
+
+
+def get_cf_custom_auth() -> str:
+    return get_setting("cf_custom_auth", "")
 
 
 # ──────────────────────── SMS 接码配置 ────────────────────────

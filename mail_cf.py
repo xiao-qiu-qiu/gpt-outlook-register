@@ -19,8 +19,9 @@ import re
 import string
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,32 @@ def _gen_local_part(rng: Optional[random.Random] = None, length: int = 10) -> st
     """生成随机邮箱前缀。参考 any-auto-register 用 10 位 lowercase+digits。"""
     r = rng or random
     return "".join(r.choices(string.ascii_lowercase + string.digits, k=length))
+
+
+def _normalize_path(path: str, default: str) -> str:
+    value = str(path or default).strip() or default
+    return value if value.startswith("/") else f"/{value}"
+
+
+def _redact_sensitive_text(text: str) -> str:
+    """保留失败响应的诊断价值，但不把地址 JWT 写进日志。"""
+    return re.sub(
+        r'("(?:jwt|token|access_token|refresh_token)"\s*:\s*")[^"]*(")',
+        r"\1***\2",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+
+
+def _pick_mail_list(data: Any) -> list[dict]:
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        for key in ("results", "mails", "messages", "items"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+    return []
 
 
 def _extract_otp(raw: str, code_pattern: Optional[str] = None) -> Optional[str]:
@@ -88,6 +115,11 @@ class CFTempEmailProvider:
         admin_token: str = "",
         domain: str = "",
         session=None,
+        *,
+        custom_auth: str = "",
+        accounts_path: str = "/admin/new_address",
+        messages_path: str = "/admin/mails",
+        random_subdomain: bool = False,
     ):
         if not api_url:
             raise ValueError("api_url 不能为空")
@@ -96,6 +128,10 @@ class CFTempEmailProvider:
         self.api_url = api_url.rstrip("/")
         self.admin_token = admin_token
         self.domain = domain
+        self.custom_auth = custom_auth.strip()
+        self.accounts_path = _normalize_path(accounts_path, "/admin/new_address")
+        self.messages_path = _normalize_path(messages_path, "/admin/mails")
+        self.random_subdomain = bool(random_subdomain)
         self._jwt: str = ""
         self._current_email: str = ""
         self._seen_mail_ids: set = set()
@@ -118,16 +154,22 @@ class CFTempEmailProvider:
 
     # ──────────────────────── HTTP 工具 ────────────────────────
 
-    def _headers(self) -> dict:
-        return {
+    def _headers(self, *, bearer_token: str = "") -> dict:
+        headers = {
             "accept": "application/json, text/plain, */*",
             "content-type": "application/json",
-            "x-admin-auth": self.admin_token,
         }
+        if bearer_token:
+            headers["Authorization"] = f"Bearer {bearer_token}"
+        elif self.admin_token:
+            headers["x-admin-auth"] = self.admin_token
+        if self.custom_auth:
+            headers["x-custom-auth"] = self.custom_auth
+        return headers
 
     def _request(self, method: str, path: str, **kwargs):
         """统一请求：curl_cffi 优先，urllib 兜底。"""
-        url = f"{self.api_url}{path}"
+        url = f"{self.api_url}{_normalize_path(path, '/')}"
         m = method.upper()
         timeout = kwargs.get("timeout", 15)
         headers = dict(kwargs.get("headers") or self._headers())
@@ -150,7 +192,6 @@ class CFTempEmailProvider:
 
         # urllib 兜底
         if params:
-            import urllib.parse
             qs = urllib.parse.urlencode(params)
             url = f"{url}?{qs}"
         body = _json.dumps(json_body).encode() if json_body is not None else None
@@ -195,14 +236,17 @@ class CFTempEmailProvider:
             "name": local,
             "domain": self.domain,
         }
-        resp = self._request("POST", "/admin/new_address", json=payload, timeout=15)
+        if self.random_subdomain:
+            payload["enableRandomSubdomain"] = True
+        resp = self._request("POST", self.accounts_path, json=payload, timeout=15)
         status = getattr(resp, "status_code", 0)
         text = (getattr(resp, "text", "") or "")[:300]
-        logger.info(f"[cf_temp] new_address status={status} resp={text}")
+        logger.info(f"[cf_temp] new_address path={self.accounts_path} status={status}")
 
-        if status != 200:
+        if status < 200 or status >= 300:
             raise RuntimeError(
-                f"CFTempEmail create_mailbox 失败: status={status} body={text}"
+                f"CFTempEmail create_mailbox 失败: status={status} "
+                f"body={_redact_sensitive_text(text)}"
             )
 
         data = self._parse_json(resp)
@@ -211,7 +255,7 @@ class CFTempEmailProvider:
         token = (data.get("token") or data.get("jwt") or "").strip()
 
         if not email:
-            raise RuntimeError(f"new_address 响应缺 email 字段: {data}")
+            raise RuntimeError("new_address 响应缺 email/address 字段")
 
         self._jwt = token
         self._current_email = email
@@ -224,21 +268,19 @@ class CFTempEmailProvider:
 
     def _get_mails(self, email: str) -> list:
         """拉指定邮箱的最新邮件列表（默认 limit=20）。"""
-        resp = self._request(
-            "GET", "/admin/mails",
-            params={"limit": 20, "offset": 0, "address": email},
-            timeout=10,
-        )
+        params = {"limit": 20, "offset": 0}
+        headers = self._headers()
+        if self.messages_path == "/admin/mails":
+            params["address"] = email
+        elif self._jwt:
+            headers = self._headers(bearer_token=self._jwt)
+        resp = self._request("GET", self.messages_path, params=params, headers=headers, timeout=10)
         status = getattr(resp, "status_code", 0)
         if status != 200:
-            logger.debug(f"[cf_temp] /admin/mails 返回 {status}")
+            logger.debug(f"[cf_temp] {self.messages_path} 返回 {status}")
             return []
         data = self._parse_json(resp)
-        if isinstance(data, dict):
-            return data.get("results") or data.get("mails") or []
-        if isinstance(data, list):
-            return data
-        return []
+        return _pick_mail_list(data)
 
     def wait_for_otp(
         self,
@@ -278,7 +320,10 @@ class CFTempEmailProvider:
                         continue
                     self._seen_mail_ids.add(mid)
 
-                    raw = str(mail.get("raw") or "")
+                    raw = "\n".join(
+                        str(mail.get(key) or "")
+                        for key in ("raw", "subject", "text", "content", "body", "html")
+                    )
                     otp = _extract_otp(raw)
                     if otp:
                         logger.info(

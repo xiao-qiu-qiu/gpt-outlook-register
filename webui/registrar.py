@@ -174,7 +174,13 @@ def _do_register(
                     "请去「邮箱配置」Tab 填写"
                 )
             mail = CFTempEmailProvider(
-                api_url=api_url, admin_token=token, domain=domain,
+                api_url=api_url,
+                admin_token=token,
+                domain=domain,
+                custom_auth=db.get_cf_custom_auth(),
+                accounts_path=db.get_setting("cf_accounts_path", "/admin/new_address"),
+                messages_path=db.get_setting("cf_messages_path", "/admin/mails"),
+                random_subdomain=db.get_setting("cf_random_subdomain", "0") == "1",
             )
             logging.getLogger("registrar").info(
                 f"[register] 邮箱来源: cf_temp / domain={domain}"

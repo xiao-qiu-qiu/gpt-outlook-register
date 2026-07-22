@@ -885,12 +885,19 @@ async function loadMailConfig() {
     _syncCfFields(src);
     $("#cfApiUrl").value = config.cf_api_url || "";
     $("#cfDomain").value = config.cf_domain || "";
+    $("#cfAccountsPath").value = config.cf_accounts_path || "/admin/new_address";
+    $("#cfMessagesPath").value = config.cf_messages_path || "/admin/mails";
+    $("#cfRandomSubdomain").checked = config.cf_random_subdomain === "1";
     $("#cfAdminToken").value = "";
+    $("#cfCustomAuth").value = "";
     if (config.cf_admin_token === "***") {
       $("#cfAdminToken").placeholder = "已设置（留空不修改）";
     } else {
       $("#cfAdminToken").placeholder = "Worker 配置的 ADMIN_PASSWORDS";
     }
+    $("#cfCustomAuth").placeholder = config.cf_custom_auth === "***"
+      ? "已设置（留空不修改）"
+      : "可选";
   } catch (e) {
     console.error("loadMailConfig:", e);
   }
@@ -904,12 +911,16 @@ document.querySelectorAll("input[name='mailSource']").forEach(r => {
 $("#btnSaveMailCfg").addEventListener("click", async () => {
   const source = document.querySelector("input[name='mailSource']:checked")?.value || "outlook";
   const isCf = source === "cf_temp";
-  const body = {
-    mail_source:    source,
-    cf_api_url:     isCf ? $("#cfApiUrl").value.trim() : "",
-    cf_admin_token: isCf ? ($("#cfAdminToken").value.trim() || "***") : "***",
-    cf_domain:      isCf ? $("#cfDomain").value.trim() : "",
-  };
+  const body = { mail_source: source };
+  if (isCf) {
+    body.cf_api_url = $("#cfApiUrl").value.trim();
+    body.cf_admin_token = $("#cfAdminToken").value.trim() || "***";
+    body.cf_domain = $("#cfDomain").value.trim();
+    body.cf_custom_auth = $("#cfCustomAuth").value.trim() || "***";
+    body.cf_accounts_path = $("#cfAccountsPath").value.trim();
+    body.cf_messages_path = $("#cfMessagesPath").value.trim();
+    body.cf_random_subdomain = $("#cfRandomSubdomain").checked ? "1" : "0";
+  }
   try {
     await api("/api/settings/mail", { method: "POST", body: JSON.stringify(body) });
     $("#mailCfgResult").textContent = "✅ 保存成功";
